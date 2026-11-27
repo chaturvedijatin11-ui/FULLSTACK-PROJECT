@@ -1,0 +1,11 @@
+Hospital-Management-System/
+│
+├── server.js
+├── db.js
+├── package.json
+├── hospital.sql
+│
+└── public/
+    ├── index.html
+    ├── style.css
+    └── script.js
