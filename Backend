@@ -1,0 +1,206 @@
+const express = require("express");
+const cors = require("cors");
+const db = require("./db");
+
+const app = express();
+
+app.use(cors());
+app.use(express.json());
+app.use(express.static("public"));
+
+// Dashboard statistics
+app.get("/api/dashboard", (req, res) => {
+    const sql = `
+        SELECT
+        (SELECT COUNT(*) FROM patients) AS patients,
+        (SELECT COUNT(*) FROM doctors) AS doctors,
+        (SELECT COUNT(*) FROM appointments) AS appointments,
+        (SELECT COALESCE(SUM(amount),0) FROM bills) AS revenue
+    `;
+
+    db.query(sql, (err, result) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json(result[0]);
+    });
+});
+
+// Get patients
+app.get("/api/patients", (req, res) => {
+    db.query("SELECT * FROM patients ORDER BY id DESC", (err, result) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json(result);
+    });
+});
+
+// Add patient
+app.post("/api/patients", (req, res) => {
+    const { name, age, gender, phone, disease } = req.body;
+
+    if (!name || !age || !gender || !phone || !disease) {
+        return res.status(400).json({ error: "All fields are required" });
+    }
+
+    const sql = `
+        INSERT INTO patients (name, age, gender, phone, disease)
+        VALUES (?, ?, ?, ?, ?)
+    `;
+
+    db.query(sql, [name, age, gender, phone, disease], (err, result) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ message: "Patient added successfully", id: result.insertId });
+    });
+});
+
+// Delete patient
+app.delete("/api/patients/:id", (req, res) => {
+    db.query(
+        "DELETE FROM patients WHERE id = ?",
+        [req.params.id],
+        (err, result) => {
+            if (err) return res.status(500).json({ error: err.message });
+            if (!result.affectedRows) return res.status(404).json({ error: "Patient not found" });
+            res.json({ message: "Patient deleted successfully" });
+        }
+    );
+});
+
+// Get doctors
+app.get("/api/doctors", (req, res) => {
+    db.query("SELECT * FROM doctors ORDER BY id DESC", (err, result) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json(result);
+    });
+});
+
+// Add doctor
+app.post("/api/doctors", (req, res) => {
+    const { name, specialization, phone } = req.body;
+
+    if (!name || !specialization || !phone) {
+        return res.status(400).json({ error: "All fields are required" });
+    }
+
+    db.query(
+        "INSERT INTO doctors (name, specialization, phone) VALUES (?, ?, ?)",
+        [name, specialization, phone],
+        (err, result) => {
+            if (err) return res.status(500).json({ error: err.message });
+            res.json({ message: "Doctor added successfully", id: result.insertId });
+        }
+    );
+});
+
+// Get appointments
+app.get("/api/appointments", (req, res) => {
+    const sql = `
+        SELECT a.*, p.name AS patient_name, d.name AS doctor_name
+        FROM appointments a
+        JOIN patients p ON a.patient_id = p.id
+        JOIN doctors d ON a.doctor_id = d.id
+        ORDER BY a.id DESC
+    `;
+
+    db.query(sql, (err, result) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json(result);
+    });
+});
+
+// Book appointment
+app.post("/api/appointments", (req, res) => {
+    const { patient_id, doctor_id, appointment_date } = req.body;
+
+    if (!patient_id || !doctor_id || !appointment_date) {
+        return res.status(400).json({ error: "All fields are required" });
+    }
+
+    const sql = `
+        INSERT INTO appointments
+        (patient_id, doctor_id, appointment_date)
+        VALUES (?, ?, ?)
+    `;
+
+    db.query(sql, [patient_id, doctor_id, appointment_date], (err, result) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ message: "Appointment booked successfully", id: result.insertId });
+    });
+});
+
+// Update appointment status
+app.patch("/api/appointments/:id", (req, res) => {
+    const { status } = req.body;
+    const allowed = ["Pending", "Confirmed", "Completed", "Cancelled"];
+
+    if (!allowed.includes(status)) {
+        return res.status(400).json({ error: "Invalid appointment status" });
+    }
+
+    db.query(
+        "UPDATE appointments SET status = ? WHERE id = ?",
+        [status, req.params.id],
+        (err, result) => {
+            if (err) return res.status(500).json({ error: err.message });
+            if (!result.affectedRows) return res.status(404).json({ error: "Appointment not found" });
+            res.json({ message: "Appointment updated successfully" });
+        }
+    );
+});
+
+// Get bills
+app.get("/api/bills", (req, res) => {
+    const sql = `
+        SELECT b.*, p.name AS patient_name
+        FROM bills b
+        JOIN patients p ON b.patient_id = p.id
+        ORDER BY b.id DESC
+    `;
+
+    db.query(sql, (err, result) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json(result);
+    });
+});
+
+// Generate bill
+app.post("/api/bills", (req, res) => {
+    const { patient_id, amount } = req.body;
+
+    if (!patient_id || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
+        return res.status(400).json({ error: "Valid patient and amount required" });
+    }
+
+    db.query(
+        "INSERT INTO bills (patient_id, amount) VALUES (?, ?)",
+        [patient_id, amount],
+        (err, result) => {
+            if (err) return res.status(500).json({ error: err.message });
+            res.json({ message: "Bill generated successfully", id: result.insertId });
+        }
+    );
+});
+
+// Update bill payment
+app.patch("/api/bills/:id", (req, res) => {
+    const { payment_status } = req.body;
+
+    if (!["Paid", "Unpaid"].includes(payment_status)) {
+        return res.status(400).json({ error: "Invalid payment status" });
+    }
+
+    db.query(
+        "UPDATE bills SET payment_status = ? WHERE id = ?",
+        [payment_status, req.params.id],
+        (err, result) => {
+            if (err) return res.status(500).json({ error: err.message });
+            if (!result.affectedRows) return res.status(404).json({ error: "Bill not found" });
+            res.json({ message: "Payment status updated" });
+        }
+    );
+});
+
+// Start server
+const PORT = 5000;
+
+app.listen(PORT, () => {
+    console.log(`Hospital Management System running at http://localhost:${PORT}`);
+});
